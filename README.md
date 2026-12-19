@@ -116,7 +116,7 @@
 你的支持是持续更新的动力。
 
 <div align="center">
-  <img src="pic/tip-qr-wechat.png" alt="微信赞赏码" width="280"/>
+  <img src="docs/tip-qr-wechat.png" alt="微信赞赏码" width="280"/>
   <br/>
   <sub>微信扫一扫 · 谢谢您的支持</sub>
 </div>

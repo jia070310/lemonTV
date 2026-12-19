@@ -36,16 +36,28 @@ object Constants {
         )
 
     /**
-     * 推荐加速器列表（应用内 / 后台均可切换）
-     * @see <a href="https://ghfast.top/">ghfast.top</a>
+     * 推荐加速器列表（应用内 / 后台均可切换；启动时会并行测速并选用最快可用）
+     * 列表会随公共服务可用性变化，失效项由测速自动跳过。
      */
     val GITHUB_PROXY_CANDIDATES = listOf(
+        "https://gh-proxy.com/",
         "https://ghproxy.net/",
         "https://ghfast.top/",
+        "https://gh-proxy.org/",
+        "https://hk.gh-proxy.org/",
+        "https://ghproxy.imciel.com/",
+        "https://fastgit.cc/",
+        "https://github.ednovas.xyz/",
+        "https://tvv.tw/",
+        "https://ghproxy.link/",
+        "https://gh.llkk.cc/",
+        "https://gh.ddlc.top/",
     )
 
     /** 已知的 GitHub 加速域前缀（含历史失效域），用于统一迁移到当前加速器 */
     val KNOWN_GITHUB_PROXY_PREFIXES = listOf(
+        "https://gh-proxy.com/",
+        "http://gh-proxy.com/",
         "https://ghproxy.net/",
         "http://ghproxy.net/",
         "https://ghfast.top/",
@@ -54,13 +66,36 @@ object Constants {
         "http://gh-proxy.org/",
         "https://hk.gh-proxy.org/",
         "http://hk.gh-proxy.org/",
+        "https://ghproxy.imciel.com/",
+        "http://ghproxy.imciel.com/",
+        "https://fastgit.cc/",
+        "http://fastgit.cc/",
+        "https://github.ednovas.xyz/",
+        "http://github.ednovas.xyz/",
+        "https://tvv.tw/",
+        "http://tvv.tw/",
+        "https://ghproxy.link/",
+        "http://ghproxy.link/",
+        "https://gh.llkk.cc/",
+        "http://gh.llkk.cc/",
         "https://mirror.ghproxy.com/",
         "http://mirror.ghproxy.com/",
         "https://ghproxy.com/",
         "http://ghproxy.com/",
         "https://gh.ddlc.top/",
+        "http://gh.ddlc.top/",
         "https://gitclone.com/",
+        "http://gitclone.com/",
+        "https://github.moeyy.xyz/",
+        "http://github.moeyy.xyz/",
+        "https://hub.gitmirror.com/",
+        "http://hub.gitmirror.com/",
     )
+
+    /**
+     * 加速器自动测速间隔（毫秒）。默认 6 小时，约一天 4 次。
+     */
+    const val GITHUB_PROXY_AUTO_SELECT_INTERVAL = 1000L * 60 * 60 * 6
 
     /** 测速用的小文件（raw） */
     const val GITHUB_PROXY_TEST_RAW_URL =
@@ -185,9 +220,9 @@ object Constants {
         "https://api.github.com/repos/jia070310/lemonTV/releases/latest"
 
     /**
-     * GitHub 加速代理地址（默认可用值；可在后台设置中自定义）
+     * GitHub 加速代理地址（默认可用值；启动测速后可能自动切换）
      */
-    const val GITHUB_PROXY = "https://ghproxy.net/"
+    const val GITHUB_PROXY = "https://gh-proxy.com/"
 
     /**
      * HTTP请求重试次数

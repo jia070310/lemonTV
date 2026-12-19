@@ -83,11 +83,32 @@ fun LeanbackSettingsCategoryHttp(
         }
 
         item {
+            LeanbackSettingsCategoryListItem(
+                headlineContent = "加速器自动测速",
+                supportingContent = if (settingsViewModel.githubProxyAutoSelectEnable) {
+                    "启动时并行测速，自动选用最快可用加速器（约每 6 小时）"
+                } else {
+                    "已关闭，仅使用手动选择的加速器"
+                },
+                trailingContent = {
+                    Switch(
+                        checked = settingsViewModel.githubProxyAutoSelectEnable,
+                        onCheckedChange = null,
+                    )
+                },
+                onSelected = {
+                    settingsViewModel.githubProxyAutoSelectEnable =
+                        !settingsViewModel.githubProxyAutoSelectEnable
+                },
+            )
+        }
+
+        item {
             var showDialog by remember { mutableStateOf(false) }
 
             LeanbackSettingsCategoryListItem(
                 headlineContent = "GitHub 加速器",
-                supportingContent = "${settingsViewModel.githubProxy}\n后台可添加新的加速器地址",
+                supportingContent = "${settingsViewModel.githubProxy}\n内置 ${Constants.GITHUB_PROXY_CANDIDATES.size} 个候选，可测速选用最快",
                 trailingContent = "点击切换 / 测速",
                 onSelected = {
                     settingsViewModel.githubProxyHistoryList = SP.githubProxyHistoryList

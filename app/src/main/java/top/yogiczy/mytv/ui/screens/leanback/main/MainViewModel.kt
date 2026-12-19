@@ -27,6 +27,7 @@ import top.yogiczy.mytv.data.repositories.iptv.IptvSourceMergeScheduler
 import top.yogiczy.mytv.data.repositories.iptv.iptvFailKind
 import top.yogiczy.mytv.data.utils.Constants
 import top.yogiczy.mytv.ui.screens.leanback.toast.LeanbackToastState
+import top.yogiczy.mytv.ui.utils.GithubProxyAutoSelector
 import top.yogiczy.mytv.ui.utils.HttpServer
 import top.yogiczy.mytv.ui.utils.SP
 import top.yogiczy.mytv.utils.Logger
@@ -67,6 +68,19 @@ class LeanbackMainViewModel : ViewModel() {
         if (started) return
         started = true
         viewModelScope.launch {
+            // 后台静默测速加速器，不阻塞首屏；测到更快的会自动切换
+            launch {
+                runCatching {
+                    val select = GithubProxyAutoSelector.ensureBestProxy(force = false, apply = true)
+                    if (select.switched) {
+                        val best = select.best
+                        LeanbackToastState.I.showToast(
+                            "已切换更快加速器 ${best?.ms ?: 0}ms",
+                        )
+                    }
+                }.onFailure { log.w("启动加速器测速失败: ${it.message}") }
+            }
+
             // 启动优先用本地缓存；缓存无效/过期再拉远端，播不通再走换源
             if (refreshIptv(forceRefresh = false, publishError = false)) {
                 refreshEpg()

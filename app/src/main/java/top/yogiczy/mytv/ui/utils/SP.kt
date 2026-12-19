@@ -90,6 +90,12 @@ object SP {
         /** GitHub 加速器历史（含后台自定义） */
         GITHUB_PROXY_HISTORY_LIST,
 
+        /** 加速器最近一次自动测速时间 */
+        GITHUB_PROXY_LAST_AUTO_SELECT_AT,
+
+        /** 启动时自动测速并选用最快加速器 */
+        GITHUB_PROXY_AUTO_SELECT_ENABLE,
+
         /** 是否启用数字选台 */
         IPTV_CHANNEL_NO_SELECT_ENABLE,
 
@@ -262,6 +268,16 @@ object SP {
         val normalized = Constants.normalizeGithubProxy(proxy)
         githubProxyHistoryList = githubProxyHistoryList + normalized
     }
+
+    /** 启动时自动测速并选用最快加速器（默认开启） */
+    var githubProxyAutoSelectEnable: Boolean
+        get() = sp.getBoolean(KEY.GITHUB_PROXY_AUTO_SELECT_ENABLE.name, true)
+        set(value) = sp.edit().putBoolean(KEY.GITHUB_PROXY_AUTO_SELECT_ENABLE.name, value).apply()
+
+    /** 加速器最近一次自动测速时间戳 */
+    var githubProxyLastAutoSelectAt: Long
+        get() = sp.getLong(KEY.GITHUB_PROXY_LAST_AUTO_SELECT_AT.name, 0L)
+        set(value) = sp.edit().putLong(KEY.GITHUB_PROXY_LAST_AUTO_SELECT_AT.name, value).apply()
 
     /**
      * 可切换的加速器列表：推荐候选 + 历史自定义 + 当前值

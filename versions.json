@@ -1,11 +1,11 @@
 {
   "android": {
-    "latest_version": "1.1.15",
-    "download_url": "https://github.com/jia070310/lemonTV/releases/download/v1.1.15/LemonIPTV-v1.1.15-release.apk",
+    "latest_version": "1.1.16",
+    "download_url": "https://github.com/jia070310/lemonTV/releases/download/v1.1.16/LemonIPTV-v1.1.16-release.apk",
     "update_log": [
-      "多直播源融合：同名频道合并为多线路，减少频繁切源",
-      "后台静默探测源可用性，不可用源不参与融合（约每 6 小时）",
-      "设置新增「多源融合」开关，默认开启"
+      "扩充 GitHub 加速器候选列表（十余个常用镜像）",
+      "启动自动测速，选用最快可用加速器；更新失败时强制重测并重试",
+      "设置新增「加速器自动测速」开关"
     ]
   },
   "windows": {

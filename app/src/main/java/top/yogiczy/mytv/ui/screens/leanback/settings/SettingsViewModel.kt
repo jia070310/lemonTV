@@ -266,6 +266,14 @@ class LeanbackSettingsViewModel : ViewModel() {
             SP.githubProxyEnabled = value
         }
 
+    private var _githubProxyAutoSelectEnable by mutableStateOf(SP.githubProxyAutoSelectEnable)
+    var githubProxyAutoSelectEnable: Boolean
+        get() = _githubProxyAutoSelectEnable
+        set(value) {
+            _githubProxyAutoSelectEnable = value
+            SP.githubProxyAutoSelectEnable = value
+        }
+
     private var _githubProxy by mutableStateOf(SP.githubProxy)
     var githubProxy: String
         get() = _githubProxy

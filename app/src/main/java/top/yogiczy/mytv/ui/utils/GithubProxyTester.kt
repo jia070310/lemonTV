@@ -38,14 +38,15 @@ object GithubProxyTester {
             .distinct()
         if (normalized.isEmpty()) return@withContext emptyList()
 
+        // 超时要短：并行测多个加速器时尽快淘汰挂起的节点
         val client = OkHttpClient.Builder()
-            .connectTimeout(8, TimeUnit.SECONDS)
-            .readTimeout(15, TimeUnit.SECONDS)
-            .writeTimeout(8, TimeUnit.SECONDS)
-            .callTimeout(20, TimeUnit.SECONDS)
+            .connectTimeout(4, TimeUnit.SECONDS)
+            .readTimeout(8, TimeUnit.SECONDS)
+            .writeTimeout(4, TimeUnit.SECONDS)
+            .callTimeout(10, TimeUnit.SECONDS)
             .followRedirects(true)
             .followSslRedirects(true)
-            .retryOnConnectionFailure(true)
+            .retryOnConnectionFailure(false)
             .build()
 
         coroutineScope {
@@ -74,16 +75,22 @@ object GithubProxyTester {
                 .build()
 
             client.newCall(request).execute().use { resp ->
-                val body = resp.body?.bytes() ?: ByteArray(0)
+                val bodyText = resp.body?.string().orEmpty()
                 val ms = System.currentTimeMillis() - started
-                val ok = resp.isSuccessful && body.isNotEmpty()
+                val looksValid = bodyText.contains("latest_version") ||
+                    (bodyText.trimStart().startsWith("{") && bodyText.contains("android"))
+                val looksHtml = bodyText.contains("<html", ignoreCase = true) ||
+                    bodyText.contains("<!doctype", ignoreCase = true)
+                val ok = resp.isSuccessful && looksValid && !looksHtml
                 if (ok) {
-                    log.i("加速器可用: $proxy ${ms}ms (${body.size}B)")
+                    log.i("加速器可用: $proxy ${ms}ms (${bodyText.length}B)")
                     Result(proxy = proxy, ok = true, ms = ms)
                 } else {
                     val err = when {
                         !resp.isSuccessful -> "HTTP ${resp.code}"
-                        else -> "空响应"
+                        looksHtml -> "返回错误页"
+                        bodyText.isBlank() -> "空响应"
+                        else -> "内容无效"
                     }
                     log.w("加速器不可用: $proxy -> $err")
                     Result(proxy = proxy, ok = false, ms = -1, error = err)

@@ -165,6 +165,7 @@ object HttpServer : Loggable() {
                         videoPlayerUserAgent = SP.videoPlayerUserAgent,
                         githubProxy = SP.githubProxy,
                         githubProxyEnabled = SP.githubProxyEnabled,
+                        githubProxyAutoSelectEnable = SP.githubProxyAutoSelectEnable,
                         githubProxyCandidates = SP.getGithubProxyList(),
                         logHistory = Logger.history,
                     )
@@ -187,6 +188,10 @@ object HttpServer : Loggable() {
 
         if (body.has("githubProxyEnabled")) {
             SP.githubProxyEnabled = body.optBoolean("githubProxyEnabled", true)
+        }
+        if (body.has("githubProxyAutoSelectEnable")) {
+            SP.githubProxyAutoSelectEnable =
+                body.optBoolean("githubProxyAutoSelectEnable", true)
         }
 
         // 自定义 GitHub 加速器：开启时保存后迁移已有源地址
@@ -350,6 +355,7 @@ private data class AllSettings(
     val videoPlayerUserAgent: String,
     val githubProxy: String,
     val githubProxyEnabled: Boolean = true,
+    val githubProxyAutoSelectEnable: Boolean = true,
     val githubProxyCandidates: List<String> = emptyList(),
 
     val logHistory: List<Logger.HistoryItem>,

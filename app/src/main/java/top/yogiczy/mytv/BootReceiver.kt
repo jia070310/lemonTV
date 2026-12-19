@@ -14,9 +14,9 @@ import top.yogiczy.mytv.ui.utils.SP
 class BootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         if (Intent.ACTION_BOOT_COMPLETED == intent.action) {
-            // 清空直播源缓存
+            // 清空直播源缓存（含多源融合分源缓存）
             val iptvRepository = IptvRepository()
-            iptvRepository.clearCache()
+            iptvRepository.clearAllCaches()
             
             val sp: SharedPreferences = SP.getInstance(context)
             val bootLaunch = sp.getBoolean(SP.KEY.APP_BOOT_LAUNCH.name, false)

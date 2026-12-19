@@ -1,13 +1,11 @@
 {
   "android": {
-    "latest_version": "1.1.14",
-    "download_url": "https://github.com/jia070310/lemonTV/releases/download/v1.1.14/LemonIPTV-v1.1.14-release.apk",
+    "latest_version": "1.1.15",
+    "download_url": "https://github.com/jia070310/lemonTV/releases/download/v1.1.15/LemonIPTV-v1.1.15-release.apk",
     "update_log": [
-      "设置改版：直播设置 / 关于·其它，界面项移入直播设置",
-      "直播源失败提示后换源；优先本地缓存启动",
-      "频道台标（信息浮层 + 横/竖列表），走 GitHub 加速器与磁盘缓存",
-      "默认节目单更换为 migu playback.xml，拉取走加速器；移除失效旧地址",
-      "定时同步改为每小时，并同时检测 migu / cctv 上游变更"
+      "多直播源融合：同名频道合并为多线路，减少频繁切源",
+      "后台静默探测源可用性，不可用源不参与融合（约每 6 小时）",
+      "设置新增「多源融合」开关，默认开启"
     ]
   },
   "windows": {

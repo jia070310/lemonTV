@@ -114,6 +114,24 @@ fun LeanbackSettingsCategoryIptv(
 
         item {
             LeanbackSettingsCategoryListItem(
+                headlineContent = "多源融合",
+                supportingContent = if (settingsViewModel.iptvSourceMergeEnable) {
+                    "已添加的多个直播源按频道名合并为多线路，后台自动剔除不可用源"
+                } else {
+                    "关闭后仅使用当前选中的单个直播源"
+                },
+                trailingContent = {
+                    Switch(checked = settingsViewModel.iptvSourceMergeEnable, onCheckedChange = null)
+                },
+                onSelected = {
+                    settingsViewModel.iptvSourceMergeEnable = !settingsViewModel.iptvSourceMergeEnable
+                    onIptvSourceChanged()
+                },
+            )
+        }
+
+        item {
+            LeanbackSettingsCategoryListItem(
                 headlineContent = "直播源缓存时间",
                 supportingContent = "短按增加1小时，长按设为0小时",
                 trailingContent = settingsViewModel.iptvSourceCacheTime.humanizeMs(),
@@ -161,12 +179,15 @@ fun LeanbackSettingsCategoryIptv(
                 onDeleted = { source ->
                     settingsViewModel.iptvSourceUrlHistoryList -= source
                     settingsViewModel.iptvSourceDeletedList += source
+                    SP.markIptvSourceMergeProbeDue()
                     if (settingsViewModel.iptvSourceUrl == source) {
                         val remaining = SP.getIptvSourceList()
                         if (remaining.isNotEmpty()) {
                             settingsViewModel.iptvSourceUrl = remaining.first()
                             onIptvSourceChanged()
                         }
+                    } else if (settingsViewModel.iptvSourceMergeEnable) {
+                        onIptvSourceChanged()
                     }
                 })
         }
@@ -177,7 +198,7 @@ fun LeanbackSettingsCategoryIptv(
                 supportingContent = "短按清除直播源缓存文件、可播放域名列表",
                 onSelected = {
                     settingsViewModel.iptvPlayableHostList = emptySet()
-                    coroutineScope.launch { IptvRepository().clearCache() }
+                    coroutineScope.launch { IptvRepository().clearAllCaches() }
                     LeanbackToastState.I.showToast("清除缓存成功")
                 },
             )

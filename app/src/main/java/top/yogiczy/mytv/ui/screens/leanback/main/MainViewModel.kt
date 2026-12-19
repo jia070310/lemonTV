@@ -23,6 +23,7 @@ import top.yogiczy.mytv.data.entities.IptvGroupList.Companion.iptvList
 import top.yogiczy.mytv.data.repositories.epg.EpgRepository
 import top.yogiczy.mytv.data.repositories.iptv.IptvRepository
 import top.yogiczy.mytv.data.repositories.iptv.IptvSourceFailKind
+import top.yogiczy.mytv.data.repositories.iptv.IptvSourceMergeScheduler
 import top.yogiczy.mytv.data.repositories.iptv.iptvFailKind
 import top.yogiczy.mytv.data.utils.Constants
 import top.yogiczy.mytv.ui.screens.leanback.toast.LeanbackToastState
@@ -73,6 +74,28 @@ class LeanbackMainViewModel : ViewModel() {
                 failoverFromCurrent(lastLoadFailKind)
             }
         }
+        startMergeScheduler()
+    }
+
+    private fun startMergeScheduler() {
+        IptvSourceMergeScheduler.start(viewModelScope) { merged ->
+            _uiState.update { state ->
+                if (state is LeanbackMainUiState.Ready) {
+                    state.copy(iptvGroupList = merged)
+                } else {
+                    state
+                }
+            }
+            // 后台融合成功后顺带刷新节目单（不打断播放）
+            if (_uiState.value is LeanbackMainUiState.Ready) {
+                refreshEpg()
+            }
+        }
+    }
+
+    override fun onCleared() {
+        IptvSourceMergeScheduler.stop()
+        super.onCleared()
     }
 
     /**
@@ -84,8 +107,10 @@ class LeanbackMainViewModel : ViewModel() {
         playbackDeadSources.clear()
         playbackFetchedOk.clear()
         failoverJob?.cancel()
-        _uiState.value = LeanbackMainUiState.Loading("正在切换直播源...")
-        
+        _uiState.value = LeanbackMainUiState.Loading(
+            if (SP.iptvSourceMergeEnable) "正在融合直播源..." else "正在切换直播源...",
+        )
+
         viewModelScope.launch {
             try {
                 if (reloadCurrentSource(publishError = false)) {
@@ -100,20 +125,61 @@ class LeanbackMainViewModel : ViewModel() {
     }
 
     /**
-     * m3u 已拉取成功，但连续多个频道播不通：判定直播源链接失效，先报错再换源。
+     * m3u 已拉取成功，但连续多个频道播不通：判定直播源链接失效。
+     * 融合模式下强制重新探测并融合；单源模式切到下一个源。
      */
     fun handleUnplayableChannels(applySourceUrl: (String) -> Unit) {
-        failoverFromCurrent(IptvSourceFailKind.Expired, applySourceUrl)
+        if (SP.iptvSourceMergeEnable) {
+            rematchMergedSources(IptvSourceFailKind.Expired)
+        } else {
+            failoverFromCurrent(IptvSourceFailKind.Expired, applySourceUrl)
+        }
     }
 
     /**
-     * 空文件 / 非 m3u / 链接超时等：不测频道，先报错再换源。
+     * 空文件 / 非 m3u / 链接超时等：不测频道。
+     * 融合模式下重新探测融合；单源模式切源。
      */
     fun rejectCurrentSource(
         kind: IptvSourceFailKind,
         applySourceUrl: ((String) -> Unit)? = null,
     ) {
-        failoverFromCurrent(kind, applySourceUrl)
+        if (SP.iptvSourceMergeEnable) {
+            rematchMergedSources(kind)
+        } else {
+            failoverFromCurrent(kind, applySourceUrl)
+        }
+    }
+
+    /**
+     * 融合模式失败恢复：强制探测可用源并重新融合，不再逐个切源。
+     */
+    private fun rematchMergedSources(kind: IptvSourceFailKind) {
+        if (failoverJob?.isActive == true) return
+        failoverJob = viewModelScope.launch {
+            showSourceErrorDialog("多源融合", kind)
+            delay(CACHE_CLEAR_DIALOG_MS)
+            _uiState.value = LeanbackMainUiState.Loading("正在重新探测并融合直播源...", asDialog = true)
+            val loaded = reloadCurrentSource(
+                publishError = false,
+                dialogMessage = null,
+                publishWhenDone = false,
+                keepDialog = true,
+            )
+            val pending = pendingIptvGroupList
+            pendingIptvGroupList = null
+            if (loaded && pending != null) {
+                SP.setIptvSourceFailReason(SP.iptvSourceUrl, null)
+                _uiState.value = LeanbackMainUiState.Ready(iptvGroupList = pending)
+                refreshEpg()
+                LeanbackToastState.I.showToast("多源融合已更新")
+            } else {
+                log.w("多源融合重试后仍不可用")
+                _uiState.value = LeanbackMainUiState.Error(
+                    "所有直播源均不可用，请扫描二维码添加新的直播源",
+                )
+            }
+        }
     }
 
     fun clearCurrentSourceFailure() {
@@ -131,6 +197,10 @@ class LeanbackMainViewModel : ViewModel() {
         kind: IptvSourceFailKind,
         applySourceUrl: ((String) -> Unit)? = null,
     ) {
+        if (SP.iptvSourceMergeEnable) {
+            rematchMergedSources(kind)
+            return
+        }
         if (failoverJob?.isActive == true) return
         failoverJob = viewModelScope.launch {
             var failedUrl = SP.iptvSourceUrl
@@ -247,7 +317,7 @@ class LeanbackMainViewModel : ViewModel() {
             _uiState.value = LeanbackMainUiState.Loading(dialogMessage, asDialog = true)
         }
         withContext(kotlinx.coroutines.Dispatchers.IO) {
-            iptvRepository.clearCache()
+            iptvRepository.clearAllCaches()
             epgRepository.clearCache()
         }
         delay(100)
@@ -280,18 +350,18 @@ class LeanbackMainViewModel : ViewModel() {
      * 不改变 UI 状态，仅重新获取数据
      */
     fun refreshCurrentSource() {
-        log.i("手动刷新当前直播源，强制重新加载")
-        
+        log.i("手动刷新当前直播源，强制重新加载（融合=${SP.iptvSourceMergeEnable}）")
+
         viewModelScope.launch {
             try {
-                // 静默刷新，使用 forceRefresh 参数
+                // 静默刷新，使用 forceRefresh 参数（融合模式会重新探测并合并）
                 flow {
                     emit(
                         iptvRepository.getIptvGroupList(
                             sourceUrl = SP.iptvSourceUrl,
                             cacheTime = SP.iptvSourceCacheTime,
                             simplify = SP.iptvSourceSimplify,
-                            forceRefresh = true,  // 强制刷新
+                            forceRefresh = true,
                         )
                     )
                 }
@@ -308,18 +378,23 @@ class LeanbackMainViewModel : ViewModel() {
                     .collect { iptvGroupList ->
                         _uiState.update { state ->
                             if (state is LeanbackMainUiState.Ready) {
-                                state.copy(
-                                    iptvGroupList = iptvGroupList
-                                )
+                                state.copy(iptvGroupList = iptvGroupList)
                             } else {
                                 state
                             }
                         }
-                        LeanbackToastState.I.showToast("直播源刷新成功")
+                        val multiLine = iptvGroupList.flatMap { it.iptvList }
+                            .count { it.urlList.size > 1 }
+                        LeanbackToastState.I.showToast(
+                            if (SP.iptvSourceMergeEnable) {
+                                "融合完成，${multiLine} 个频道含多线路"
+                            } else {
+                                "直播源刷新成功"
+                            },
+                        )
                         log.i("直播源刷新完成")
                     }
-                
-                // 同时刷新节目单
+
                 refreshEpg()
             } catch (e: Exception) {
                 log.e("刷新当前直播源失败", e)
@@ -377,7 +452,10 @@ class LeanbackMainViewModel : ViewModel() {
                         LeanbackToastState.I.showToast(message)
                     }
                 }
-                SP.iptvSourceUrlHistoryList -= SP.iptvSourceUrl
+                // 多源融合模式下保留历史源，仅标记失败；单源模式才移出历史
+                if (!SP.iptvSourceMergeEnable) {
+                    SP.iptvSourceUrlHistoryList -= SP.iptvSourceUrl
+                }
                 success = false
             }
             .collect { iptvGroupList ->

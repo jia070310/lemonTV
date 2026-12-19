@@ -209,6 +209,8 @@ object HttpServer : Loggable() {
             val migratedUrl = SP.mapIptvSourceUrl(iptvSourceUrl)
             SP.iptvSourceUrlHistoryList = SP.iptvSourceUrlHistoryList + migratedUrl
             SP.iptvSourceDeletedList = SP.iptvSourceDeletedList - migratedUrl
+            // 新源加入后尽快纳入多源融合探测
+            SP.markIptvSourceMergeProbeDue()
             // 保存名称映射（同时用于节目单列表展示）
             if (iptvSourceName.isNotBlank()) {
                 SP.iptvSourceNameMap = SP.iptvSourceNameMap + (migratedUrl to iptvSourceName)

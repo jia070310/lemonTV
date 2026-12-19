@@ -326,13 +326,19 @@ fun LeanbackMainContent(
                 },
                 onRefreshSource = {
                     mainViewModel?.refreshCurrentSource()
-                    LeanbackToastState.I.showToast("正在刷新当前直播源...")
+                    LeanbackToastState.I.showToast(
+                        if (SP.iptvSourceMergeEnable) "正在重新探测并融合直播源..."
+                        else "正在刷新当前直播源...",
+                    )
                 },
                 onSwitchSource = { url ->
-                    // 切换源：保存到SP并触发刷新
+                    // 切换优先源：融合模式下仍以该源优先，并重新融合
                     settingsViewModel.iptvSourceUrl = url
                     mainContentState.isQuickPanelVisible = false
-                    LeanbackToastState.I.showToast("正在切换直播源...")
+                    LeanbackToastState.I.showToast(
+                        if (SP.iptvSourceMergeEnable) "正在以新优先源重新融合..."
+                        else "正在切换直播源...",
+                    )
                     mainContentState.resetFailureTracking()
                     mainViewModel?.refresh()
                 },

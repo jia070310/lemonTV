@@ -48,6 +48,15 @@ object SP {
         /** 直播源精简 */
         IPTV_SOURCE_SIMPLIFY,
 
+        /** 多直播源融合成多线路 */
+        IPTV_SOURCE_MERGE_ENABLE,
+
+        /** 多源融合最近一次静默探测时间 */
+        IPTV_SOURCE_MERGE_LAST_PROBE_AT,
+
+        /** 最近一次探测判定可用的直播源列表 */
+        IPTV_SOURCE_AVAILABLE_LIST,
+
         /** 直播源url */
         IPTV_SOURCE_URL,
 
@@ -187,6 +196,24 @@ object SP {
         set(value) = sp.edit().putBoolean(KEY.IPTV_SOURCE_SIMPLIFY.name, value).apply()
 
     /**
+     * 多直播源融合：把已添加的多个源按频道名合并为多线路，
+     * 不可用的源不会参与融合。
+     */
+    var iptvSourceMergeEnable: Boolean
+        get() = sp.getBoolean(KEY.IPTV_SOURCE_MERGE_ENABLE.name, true)
+        set(value) = sp.edit().putBoolean(KEY.IPTV_SOURCE_MERGE_ENABLE.name, value).apply()
+
+    /** 多源融合最近一次静默探测时间戳 */
+    var iptvSourceMergeLastProbeAt: Long
+        get() = sp.getLong(KEY.IPTV_SOURCE_MERGE_LAST_PROBE_AT.name, 0L)
+        set(value) = sp.edit().putLong(KEY.IPTV_SOURCE_MERGE_LAST_PROBE_AT.name, value).apply()
+
+    /** 最近一次探测判定可用的直播源地址 */
+    var iptvSourceAvailableList: Set<String>
+        get() = sp.getStringSet(KEY.IPTV_SOURCE_AVAILABLE_LIST.name, emptySet()) ?: emptySet()
+        set(value) = sp.edit().putStringSet(KEY.IPTV_SOURCE_AVAILABLE_LIST.name, value).apply()
+
+    /**
      * 是否启用应用内加速器。
      * 关闭后直播源地址按用户填写的原样使用，不再替换成当前加速器。
      */
@@ -284,6 +311,11 @@ object SP {
         get() = sp.getStringSet(KEY.IPTV_SOURCE_URL_HISTORY_LIST.name, emptySet()) ?: emptySet()
         set(value) = sp.edit().putStringSet(KEY.IPTV_SOURCE_URL_HISTORY_LIST.name, value).apply()
 
+    /** 标记需要尽快重新探测可用源（添加/删除源后调用） */
+    fun markIptvSourceMergeProbeDue() {
+        iptvSourceMergeLastProbeAt = 0L
+    }
+
     /** 已删除的直播源列表 */
     var iptvSourceDeletedList: Set<String>
         get() = sp.getStringSet(KEY.IPTV_SOURCE_DELETED_LIST.name, emptySet()) ?: emptySet()
@@ -320,6 +352,10 @@ object SP {
             .putStringSet(
                 KEY.IPTV_SOURCE_DELETED_LIST.name,
                 iptvSourceDeletedList.map(::migrate).toSet(),
+            )
+            .putStringSet(
+                KEY.IPTV_SOURCE_AVAILABLE_LIST.name,
+                iptvSourceAvailableList.map(::migrate).toSet(),
             )
             .apply()
     }

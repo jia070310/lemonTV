@@ -146,6 +146,12 @@ object Constants {
     const val IPTV_SOURCE_CACHE_TIME = 1000 * 60 * 60 * 24L // 24小时
 
     /**
+     * 多源融合：静默探测直播源可用性的间隔（毫秒）。
+     * 默认 6 小时，约一天 4 次。
+     */
+    const val IPTV_SOURCE_MERGE_PROBE_INTERVAL = 1000L * 60 * 60 * 6
+
+    /**
      * 节目单 XML 默认地址（GitHub raw，拉取时经应用内加速器）
      */
     const val EPG_XML_URL =

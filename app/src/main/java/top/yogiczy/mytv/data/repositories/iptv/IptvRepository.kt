@@ -1,10 +1,14 @@
 package top.yogiczy.mytv.data.repositories.iptv
 
+import android.net.Uri
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
-import android.net.Uri
+import top.yogiczy.mytv.AppGlobal
 import top.yogiczy.mytv.data.entities.Iptv
 import top.yogiczy.mytv.data.entities.IptvGroup
 import top.yogiczy.mytv.data.entities.IptvGroupList
@@ -13,6 +17,7 @@ import top.yogiczy.mytv.data.repositories.FileCacheRepository
 import top.yogiczy.mytv.data.repositories.iptv.parser.DefaultIptvParser
 import top.yogiczy.mytv.data.repositories.iptv.parser.IptvParser
 import top.yogiczy.mytv.data.repositories.iptv.parser.M3uIptvParser
+import top.yogiczy.mytv.data.repositories.iptv.parser.TvboxIptvParser
 import top.yogiczy.mytv.data.utils.Constants
 import top.yogiczy.mytv.ui.utils.SP
 import top.yogiczy.mytv.utils.Logger
@@ -22,7 +27,7 @@ import top.yogiczy.mytv.utils.Logger
  */
 class IptvRepository : FileCacheRepository("iptv.txt") {
     private val log = Logger.create(javaClass.simpleName)
-    
+
     // 从直播源文件中提取的元数据
     // 支持多个 EPG 地址
     var extractedEpgUrls: List<String> = emptyList()
@@ -32,6 +37,25 @@ class IptvRepository : FileCacheRepository("iptv.txt") {
     // 从 #EXT-X-APP 提取的 APP 名称，用于读取 EPG 时作为 User-Agent
     var extractedAppName: String? = null
         private set
+
+    /**
+     * 仅探测源是否可拉取且为合法列表（不写入主缓存）。
+     */
+    suspend fun probeSource(sourceUrl: String) = withContext(Dispatchers.IO) {
+        val content = fetchSource(sourceUrl, forceRefresh = true)
+        validatePlaylistContent(content)
+        // 顺便校验能否被解析器认领（每次新建，避免并行探测互相污染）
+        val parser = newParsers().firstOrNull { it.isSupport(sourceUrl, content) }
+        if (parser == null || parser is DefaultIptvParser) {
+            throw IptvSourceLoadException(IptvSourceFailKind.Empty, "直播源文件没有频道")
+        }
+    }
+
+    private fun newParsers(): List<IptvParser> = listOf(
+        M3uIptvParser(),
+        TvboxIptvParser(),
+        DefaultIptvParser(),
+    )
 
     /**
      * 获取远程直播源数据
@@ -185,84 +209,175 @@ class IptvRepository : FileCacheRepository("iptv.txt") {
     }
 
     /**
-     * 获取直播源分组列表
+     * 获取直播源分组列表。
+     * 开启多源融合时，会拉取所有可用源并按频道名合并为多线路。
      */
     suspend fun getIptvGroupList(
         sourceUrl: String,
         cacheTime: Long,
         simplify: Boolean = false,
-        forceRefresh: Boolean = false,  // 新增：是否强制刷新
+        forceRefresh: Boolean = false,
     ): IptvGroupList {
-        try {
-            val sourceData = if (forceRefresh) {
-                log.i("强制刷新直播源：$sourceUrl")
-                this.forceRefresh { fetchSource(sourceUrl, forceRefresh = true) }
+        return if (SP.iptvSourceMergeEnable) {
+            getMergedIptvGroupList(
+                preferredUrl = sourceUrl,
+                cacheTime = cacheTime,
+                simplify = simplify,
+                forceRefresh = forceRefresh,
+            )
+        } else {
+            getSingleIptvGroupList(
+                sourceUrl = sourceUrl,
+                cacheTime = cacheTime,
+                simplify = simplify,
+                forceRefresh = forceRefresh,
+                useLegacyCache = true,
+            )
+        }
+    }
+
+    /**
+     * 多直播源融合：先静默探测可用性，再合并同名频道线路。
+     */
+    suspend fun getMergedIptvGroupList(
+        preferredUrl: String,
+        cacheTime: Long,
+        simplify: Boolean = false,
+        forceRefresh: Boolean = false,
+        reprobe: Boolean = forceRefresh || IptvSourceProbe.isProbeDue(),
+    ): IptvGroupList {
+        val allSources = SP.getIptvSourceList()
+        if (allSources.isEmpty()) {
+            throw IptvSourceLoadException(IptvSourceFailKind.Empty, "没有可融合的直播源")
+        }
+
+        val availableUrls = if (reprobe) {
+            log.i("开始静默探测 ${allSources.size} 个直播源")
+            IptvSourceProbe.probeAll(allSources, this)
+                .filter { it.available }
+                .map { it.url }
+        } else {
+            val cached = SP.iptvSourceAvailableList
+            if (cached.isNotEmpty()) {
+                cached.filter { it in allSources }
             } else {
-                // 本地缓存若已不是合法 m3u（例如远端已改成垃圾数据），丢掉重拉，
-                // 避免「覆盖安装 / 未清数据」仍用旧 iptv.txt 假装能播。
-                getOrRefresh(cacheTime) {
-                    fetchSource(sourceUrl, forceRefresh = false)
-                }.also { cached ->
+                // 尚无探测结果时做一次探测
+                IptvSourceProbe.probeAll(allSources, this)
+                    .filter { it.available }
+                    .map { it.url }
+            }
+        }
+
+        if (availableUrls.isEmpty()) {
+            throw IptvSourceLoadException(
+                IptvSourceFailKind.FetchFailed,
+                "所有直播源均不可用，请检查网络或更换源",
+            )
+        }
+
+        // 当前选中源优先，其余按列表顺序
+        val ordered = buildList {
+            val preferred = preferredUrl.trim()
+            if (preferred.isNotBlank() && preferred in availableUrls) add(preferred)
+            availableUrls.forEach { if (it !in this) add(it) }
+        }
+
+        log.i("多源融合：可用 ${ordered.size}/${allSources.size}，优先=$preferredUrl")
+
+        data class ParsedSource(
+            val url: String,
+            val groupList: IptvGroupList,
+            val epgUrls: List<String>,
+            val userAgent: String?,
+            val appName: String?,
+        )
+
+        val parsed = coroutineScope {
+            ordered.map { url ->
+                async {
                     try {
-                        validatePlaylistContent(cached)
-                    } catch (ex: IptvSourceLoadException) {
-                        if (ex.kind == IptvSourceFailKind.Empty) {
-                            log.w("本地缓存不是可用 m3u，清除后重新拉取")
-                            clearCache()
-                            return@getIptvGroupList getIptvGroupList(
-                                sourceUrl = sourceUrl,
-                                cacheTime = cacheTime,
-                                simplify = simplify,
-                                forceRefresh = true,
-                            )
-                        }
-                        throw ex
+                        val result = loadAndParseSource(
+                            sourceUrl = url,
+                            cacheTime = cacheTime,
+                            forceRefresh = forceRefresh,
+                            useLegacyCache = false,
+                        )
+                        ParsedSource(
+                            url = url,
+                            groupList = result.groupList,
+                            epgUrls = result.epgUrls,
+                            userAgent = result.userAgent,
+                            appName = result.appName,
+                        )
+                    } catch (ex: Exception) {
+                        log.w("融合时跳过不可用源: $url -> ${ex.message}")
+                        SP.setIptvSourceFailReason(url, ex.iptvFailKind().name)
+                        null
                     }
                 }
-            }
-            // 解析前再校验一次
-            validatePlaylistContent(sourceData)
+            }.awaitAll().filterNotNull()
+        }
 
-            val parser = IptvParser.instances.firstOrNull { it.isSupport(sourceUrl, sourceData) }
-                ?: throw IptvSourceLoadException(IptvSourceFailKind.Empty, "直播源文件没有频道")
-            if (parser is DefaultIptvParser) {
-                throw IptvSourceLoadException(IptvSourceFailKind.Empty, "直播源文件没有频道")
+        if (parsed.isEmpty()) {
+            throw IptvSourceLoadException(
+                IptvSourceFailKind.FetchFailed,
+                "所有直播源均不可用，请检查网络或更换源",
+            )
+        }
+
+        SP.iptvSourceAvailableList = parsed.map { it.url }.toSet()
+
+        // 元数据取优先源
+        val primary = parsed.first()
+        extractedEpgUrls = primary.epgUrls
+        extractedUserAgent = primary.userAgent
+        extractedAppName = primary.appName
+
+        var merged = IptvSourceMerger.merge(parsed.map { it.groupList })
+        if (simplify) {
+            merged = applySimplify(merged)
+        }
+
+        val playable = merged.flatMap { it.iptvList }.filter { it.urlList.isNotEmpty() }
+        val multiLine = playable.count { it.urlList.size > 1 }
+        log.i(
+            "多源融合完成：${merged.size} 个分组，${playable.size} 个频道，" +
+                "其中 $multiLine 个频道含多线路",
+        )
+        if (playable.isEmpty()) {
+            throw IptvSourceLoadException(IptvSourceFailKind.Empty, "融合后没有可播放频道")
+        }
+        return merged
+    }
+
+    private suspend fun getSingleIptvGroupList(
+        sourceUrl: String,
+        cacheTime: Long,
+        simplify: Boolean,
+        forceRefresh: Boolean,
+        useLegacyCache: Boolean,
+    ): IptvGroupList {
+        try {
+            val result = loadAndParseSource(
+                sourceUrl = sourceUrl,
+                cacheTime = cacheTime,
+                forceRefresh = forceRefresh,
+                useLegacyCache = useLegacyCache,
+            )
+            extractedEpgUrls = result.epgUrls
+            extractedUserAgent = result.userAgent
+            extractedAppName = result.appName
+
+            var groupList = result.groupList
+            if (simplify) {
+                groupList = applySimplify(groupList)
             }
-            val groupList = parser.parse(sourceData)
-            
-            // 如果是 M3U 解析器，保存提取的元数据
-            if (parser is M3uIptvParser) {
-                extractedEpgUrls = parser.extractedEpgUrls
-                extractedUserAgent = parser.extractedUserAgent
-                extractedAppName = parser.extractedAppName
-                
-                if (extractedEpgUrls.isNotEmpty()) {
-                    log.i("从直播源中提取到 ${extractedEpgUrls.size} 个 EPG 地址: ${extractedEpgUrls.joinToString(", ")}")
-                }
-                if (extractedUserAgent != null) {
-                    log.i("从直播源中提取到 User-Agent: $extractedUserAgent")
-                }
-                if (extractedAppName != null) {
-                    log.i("从直播源中提取到 APP 名称 (#EXT-X-APP): $extractedAppName")
-                }
-            }
-            
+
             val playableChannels = groupList.flatMap { it.iptvList }.filter { it.urlList.isNotEmpty() }
             log.i("解析直播源完成：${groupList.size}个分组，${playableChannels.size}个可播放频道")
             if (playableChannels.isEmpty()) {
                 throw IptvSourceLoadException(IptvSourceFailKind.Empty, "直播源文件没有频道")
             }
-
-            if (simplify) {
-                return IptvGroupList(groupList.map { group ->
-                    IptvGroup(
-                        name = group.name, iptvList = IptvList(group.iptvList.filter { iptv ->
-                            simplifyTest(group, iptv)
-                        })
-                    )
-                }.filter { it.iptvList.isNotEmpty() })
-            }
-
             return groupList
         } catch (ex: IptvSourceLoadException) {
             log.e("获取直播源失败: ${ex.kind}", ex)
@@ -270,6 +385,140 @@ class IptvRepository : FileCacheRepository("iptv.txt") {
         } catch (ex: Exception) {
             log.e("获取直播源失败", ex)
             throw IptvSourceLoadException(ex.iptvFailKind(), ex.message ?: "获取直播源失败", ex)
+        }
+    }
+
+    private data class ParsedResult(
+        val groupList: IptvGroupList,
+        val epgUrls: List<String>,
+        val userAgent: String?,
+        val appName: String?,
+    )
+
+    private suspend fun loadAndParseSource(
+        sourceUrl: String,
+        cacheTime: Long,
+        forceRefresh: Boolean,
+        useLegacyCache: Boolean,
+    ): ParsedResult {
+        val sourceData = if (useLegacyCache) {
+            loadWithLegacyCache(sourceUrl, cacheTime, forceRefresh)
+        } else {
+            val cache = IptvSourceCache(sourceUrl)
+            if (forceRefresh) {
+                cache.refreshNow { fetchSource(sourceUrl, forceRefresh = true) }
+            } else {
+                cache.readOrRefresh(cacheTime) {
+                    fetchSource(sourceUrl, forceRefresh = false)
+                }.also { cached ->
+                    try {
+                        validatePlaylistContent(cached)
+                    } catch (ex: IptvSourceLoadException) {
+                        if (ex.kind == IptvSourceFailKind.Empty) {
+                            log.w("分源缓存不是可用 m3u，清除后重新拉取: $sourceUrl")
+                            cache.clearCache()
+                            return@loadAndParseSource loadAndParseSource(
+                                sourceUrl = sourceUrl,
+                                cacheTime = cacheTime,
+                                forceRefresh = true,
+                                useLegacyCache = false,
+                            )
+                        }
+                        throw ex
+                    }
+                }
+            }
+        }
+
+        validatePlaylistContent(sourceData)
+
+        // 每次新建解析器，支持多源并行加载时互不干扰
+        val parser = newParsers().firstOrNull { it.isSupport(sourceUrl, sourceData) }
+            ?: throw IptvSourceLoadException(IptvSourceFailKind.Empty, "直播源文件没有频道")
+        if (parser is DefaultIptvParser) {
+            throw IptvSourceLoadException(IptvSourceFailKind.Empty, "直播源文件没有频道")
+        }
+        val groupList = parser.parse(sourceData)
+
+        var epgUrls: List<String> = emptyList()
+        var userAgent: String? = null
+        var appName: String? = null
+        if (parser is M3uIptvParser) {
+            epgUrls = parser.extractedEpgUrls
+            userAgent = parser.extractedUserAgent
+            appName = parser.extractedAppName
+            if (epgUrls.isNotEmpty()) {
+                log.i("从直播源中提取到 ${epgUrls.size} 个 EPG 地址: ${epgUrls.joinToString(", ")}")
+            }
+            if (userAgent != null) {
+                log.i("从直播源中提取到 User-Agent: $userAgent")
+            }
+            if (appName != null) {
+                log.i("从直播源中提取到 APP 名称 (#EXT-X-APP): $appName")
+            }
+        }
+
+        val playableChannels = groupList.flatMap { it.iptvList }.filter { it.urlList.isNotEmpty() }
+        if (playableChannels.isEmpty()) {
+            throw IptvSourceLoadException(IptvSourceFailKind.Empty, "直播源文件没有频道")
+        }
+
+        return ParsedResult(groupList, epgUrls, userAgent, appName)
+    }
+
+    private suspend fun loadWithLegacyCache(
+        sourceUrl: String,
+        cacheTime: Long,
+        forceRefresh: Boolean,
+    ): String {
+        return if (forceRefresh) {
+            log.i("强制刷新直播源：$sourceUrl")
+            forceRefresh { fetchSource(sourceUrl, forceRefresh = true) }
+        } else {
+            getOrRefresh(cacheTime) {
+                fetchSource(sourceUrl, forceRefresh = false)
+            }.also { cached ->
+                try {
+                    validatePlaylistContent(cached)
+                } catch (ex: IptvSourceLoadException) {
+                    if (ex.kind == IptvSourceFailKind.Empty) {
+                        log.w("本地缓存不是可用 m3u，清除后重新拉取")
+                        clearCache()
+                        return forceRefresh { fetchSource(sourceUrl, forceRefresh = true) }
+                    }
+                    throw ex
+                }
+            }
+        }
+    }
+
+    private fun applySimplify(groupList: IptvGroupList): IptvGroupList {
+        return IptvGroupList(groupList.map { group ->
+            IptvGroup(
+                name = group.name,
+                iptvList = IptvList(group.iptvList.filter { iptv ->
+                    simplifyTest(group, iptv)
+                }),
+            )
+        }.filter { it.iptvList.isNotEmpty() })
+    }
+
+    /**
+     * 清除主缓存 + 各分源缓存
+     */
+    fun clearAllCaches() {
+        clearCache()
+        try {
+            val dir = AppGlobal.cacheDir
+            dir.listFiles()
+                ?.filter { it.isFile && it.name.startsWith("iptv_") && it.name.endsWith(".txt") }
+                ?.forEach { file ->
+                    if (file.delete()) {
+                        log.i("已删除分源缓存: ${file.name}")
+                    }
+                }
+        } catch (ex: Exception) {
+            log.e("清除分源缓存失败", ex)
         }
     }
 }

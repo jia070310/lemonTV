@@ -22,8 +22,8 @@ android {
         applicationId = "com.lemoniptv.lite"
         minSdk = 21
         targetSdk = 35
-        versionCode = 41
-        versionName = "1.1.14"
+        versionCode = 42
+        versionName = "1.1.15"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {

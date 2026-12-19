@@ -74,6 +74,14 @@ class LeanbackSettingsViewModel : ViewModel() {
             SP.iptvSourceSimplify = value
         }
 
+    private var _iptvSourceMergeEnable by mutableStateOf(SP.iptvSourceMergeEnable)
+    var iptvSourceMergeEnable: Boolean
+        get() = _iptvSourceMergeEnable
+        set(value) {
+            _iptvSourceMergeEnable = value
+            SP.iptvSourceMergeEnable = value
+        }
+
     private var _iptvSourceCacheTime by mutableLongStateOf(SP.iptvSourceCacheTime)
     var iptvSourceCacheTime: Long
         get() = _iptvSourceCacheTime

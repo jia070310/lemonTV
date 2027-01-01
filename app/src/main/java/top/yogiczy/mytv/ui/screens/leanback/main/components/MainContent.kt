@@ -46,6 +46,7 @@ import top.yogiczy.mytv.ui.screens.leanback.update.LeanBackUpdateViewModel
 import top.yogiczy.mytv.ui.screens.leanback.update.LeanbackUpdateScreen
 import top.yogiczy.mytv.ui.screens.leanback.video.LeanbackVideoScreen
 import top.yogiczy.mytv.ui.screens.leanback.video.rememberLeanbackVideoPlayerState
+import top.yogiczy.mytv.data.repositories.iptv.IptvSourceMergeScheduler
 import top.yogiczy.mytv.ui.utils.SP
 import top.yogiczy.mytv.ui.utils.handleLeanbackDragGestures
 import top.yogiczy.mytv.ui.utils.handleLeanbackKeyEvents
@@ -107,6 +108,11 @@ fun LeanbackMainContent(
         }
     )
 
+    // 后台静默融合后同步线路，避免仍拿着旧的频道/URL 列表
+    LaunchedEffect(iptvGroupList) {
+        mainContentState.updateIptvGroupList(iptvGroupList)
+    }
+
     val focusRequester = remember { FocusRequester() }
     LaunchedEffect(Unit) {
         // 防止切换到其他界面时焦点丢失
@@ -122,9 +128,29 @@ fun LeanbackMainContent(
         }
     }
 
+    // 面板/设置打开视为用户在操作，避让空闲静默重测
+    LaunchedEffect(
+        mainContentState.isPanelVisible,
+        mainContentState.isSettingsVisible,
+        mainContentState.isQuickPanelVisible,
+    ) {
+        if (mainContentState.isPanelVisible
+            || mainContentState.isSettingsVisible
+            || mainContentState.isQuickPanelVisible
+        ) {
+            IptvSourceMergeScheduler.markUserActive()
+        }
+    }
+
     LeanbackBackPressHandledArea(
-        modifier = modifier,
+        modifier = modifier.onPreviewKeyEvent {
+            if (it.type == KeyEventType.KeyDown) {
+                IptvSourceMergeScheduler.markUserActive()
+            }
+            false
+        },
         onBackPressed = {
+            IptvSourceMergeScheduler.markUserActive()
             if (mainContentState.isPanelVisible) mainContentState.isPanelVisible = false
             else if (mainContentState.isSettingsVisible) mainContentState.isSettingsVisible = false
             else if (mainContentState.isQuickPanelVisible) mainContentState.isQuickPanelVisible =
@@ -141,14 +167,17 @@ fun LeanbackMainContent(
                 .focusable()
                 .handleLeanbackKeyEvents(
                     onUp = {
+                        IptvSourceMergeScheduler.markUserActive()
                         if (settingsViewModel.iptvChannelChangeFlip) mainContentState.changeCurrentIptvToNext()
                         else mainContentState.changeCurrentIptvToPrev()
                     },
                     onDown = {
+                        IptvSourceMergeScheduler.markUserActive()
                         if (settingsViewModel.iptvChannelChangeFlip) mainContentState.changeCurrentIptvToPrev()
                         else mainContentState.changeCurrentIptvToNext()
                     },
                     onLeft = {
+                        IptvSourceMergeScheduler.markUserActive()
                         if (mainContentState.currentIptv.urlList.size > 1) {
                             mainContentState.changeCurrentIptv(
                                 iptv = mainContentState.currentIptv,
@@ -157,6 +186,7 @@ fun LeanbackMainContent(
                         }
                     },
                     onRight = {
+                        IptvSourceMergeScheduler.markUserActive()
                         if (mainContentState.currentIptv.urlList.size > 1) {
                             mainContentState.changeCurrentIptv(
                                 iptv = mainContentState.currentIptv,
@@ -164,26 +194,42 @@ fun LeanbackMainContent(
                             )
                         }
                     },
-                    onSelect = { mainContentState.isPanelVisible = true },
-                    onLongSelect = { mainContentState.isQuickPanelVisible = true },
-                    onSettings = { mainContentState.isQuickPanelVisible = true },
+                    onSelect = {
+                        IptvSourceMergeScheduler.markUserActive()
+                        mainContentState.isPanelVisible = true
+                    },
+                    onLongSelect = {
+                        IptvSourceMergeScheduler.markUserActive()
+                        mainContentState.isQuickPanelVisible = true
+                    },
+                    onSettings = {
+                        IptvSourceMergeScheduler.markUserActive()
+                        mainContentState.isQuickPanelVisible = true
+                    },
                     onNumber = {
+                        IptvSourceMergeScheduler.markUserActive()
                         if (settingsViewModel.iptvChannelNoSelectEnable) {
                             panelChannelNoSelectState.input(it)
                         }
                     },
-                    onLongDown = { mainContentState.isQuickPanelVisible = true },
+                    onLongDown = {
+                        IptvSourceMergeScheduler.markUserActive()
+                        mainContentState.isQuickPanelVisible = true
+                    },
                 )
                 .handleLeanbackDragGestures(
                     onSwipeDown = {
+                        IptvSourceMergeScheduler.markUserActive()
                         if (settingsViewModel.iptvChannelChangeFlip) mainContentState.changeCurrentIptvToNext()
                         else mainContentState.changeCurrentIptvToPrev()
                     },
                     onSwipeUp = {
+                        IptvSourceMergeScheduler.markUserActive()
                         if (settingsViewModel.iptvChannelChangeFlip) mainContentState.changeCurrentIptvToPrev()
                         else mainContentState.changeCurrentIptvToNext()
                     },
                     onSwipeRight = {
+                        IptvSourceMergeScheduler.markUserActive()
                         if (mainContentState.currentIptv.urlList.size > 1) {
                             mainContentState.changeCurrentIptv(
                                 iptv = mainContentState.currentIptv,
@@ -192,6 +238,7 @@ fun LeanbackMainContent(
                         }
                     },
                     onSwipeLeft = {
+                        IptvSourceMergeScheduler.markUserActive()
                         if (mainContentState.currentIptv.urlList.size > 1) {
                             mainContentState.changeCurrentIptv(
                                 iptv = mainContentState.currentIptv,

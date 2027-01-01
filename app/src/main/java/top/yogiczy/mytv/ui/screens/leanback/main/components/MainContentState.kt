@@ -16,6 +16,7 @@ import top.yogiczy.mytv.data.entities.Iptv
 import top.yogiczy.mytv.data.entities.IptvGroupList
 import top.yogiczy.mytv.data.entities.IptvGroupList.Companion.iptvIdx
 import top.yogiczy.mytv.data.entities.IptvGroupList.Companion.iptvList
+import top.yogiczy.mytv.data.repositories.iptv.IptvSourceMerger
 import top.yogiczy.mytv.data.utils.Constants
 import top.yogiczy.mytv.ui.screens.leanback.video.LeanbackVideoPlayerState
 import top.yogiczy.mytv.ui.screens.leanback.video.rememberLeanbackVideoPlayerState
@@ -27,7 +28,7 @@ import kotlin.math.max
 class LeanbackMainContentState(
     coroutineScope: CoroutineScope,
     private val videoPlayerState: LeanbackVideoPlayerState,
-    private val iptvGroupList: IptvGroupList,
+    private var iptvGroupList: IptvGroupList,
     private val onChannelsUnplayable: (() -> Unit)? = null,
     private val onSourceRejected: (() -> Unit)? = null,
     private val onPlaybackSucceeded: (() -> Unit)? = null,
@@ -310,6 +311,42 @@ class LeanbackMainContentState(
 
     fun changeCurrentIptvToNext() {
         changeCurrentIptv(getNextIptv())
+    }
+
+    /**
+     * 后台静默融合更新频道列表时调用：同步线路，不打断当前正在播放的 URL。
+     */
+    fun updateIptvGroupList(newList: IptvGroupList) {
+        if (newList === iptvGroupList) return
+        iptvGroupList = newList
+        if (_currentIptv.name.isBlank() && _currentIptv.channelName.isBlank()) return
+
+        val currentKey = IptvSourceMerger.normalizeChannelKey(_currentIptv.name).ifBlank {
+            IptvSourceMerger.normalizeChannelKey(_currentIptv.channelName)
+        }
+        val updated = newList.iptvList.firstOrNull { iptv ->
+            val key = IptvSourceMerger.normalizeChannelKey(iptv.name).ifBlank {
+                IptvSourceMerger.normalizeChannelKey(iptv.channelName)
+            }
+            key.isNotBlank() && key == currentKey
+        } ?: return
+
+        val playingUrl = _currentIptv.urlList.getOrNull(_currentIptvUrlIdx)
+        _currentIptv = updated
+        if (playingUrl != null) {
+            val idx = updated.urlList.indexOf(playingUrl)
+            if (idx >= 0) {
+                _currentIptvUrlIdx = idx
+            } else if (updated.urlList.isNotEmpty()) {
+                _currentIptvUrlIdx = _currentIptvUrlIdx.coerceIn(0, updated.urlList.lastIndex)
+            }
+        } else if (updated.urlList.isNotEmpty()) {
+            _currentIptvUrlIdx = 0
+        }
+        log.i(
+            "静默融合已同步当前频道线路：${updated.name} " +
+                "${updated.urlList.size} 条（播放中不中断）",
+        )
     }
     
     /**

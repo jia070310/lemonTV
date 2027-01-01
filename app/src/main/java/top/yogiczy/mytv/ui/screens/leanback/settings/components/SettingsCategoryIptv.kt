@@ -116,7 +116,7 @@ fun LeanbackSettingsCategoryIptv(
             LeanbackSettingsCategoryListItem(
                 headlineContent = "多源融合",
                 supportingContent = if (settingsViewModel.iptvSourceMergeEnable) {
-                    "已添加的多个直播源按频道名合并为多线路，后台自动剔除不可用源"
+                    "多源按频道名合并为多线路；失败源短时跳过，空闲时静默恢复，线路按延迟排序"
                 } else {
                     "关闭后仅使用当前选中的单个直播源"
                 },

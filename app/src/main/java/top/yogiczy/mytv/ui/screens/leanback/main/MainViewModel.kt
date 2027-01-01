@@ -376,6 +376,8 @@ class LeanbackMainViewModel : ViewModel() {
                             cacheTime = SP.iptvSourceCacheTime,
                             simplify = SP.iptvSourceSimplify,
                             forceRefresh = true,
+                            // 手动刷新时允许重测冷却期内的失败源
+                            includeCooldownFailures = true,
                         )
                     )
                 }

@@ -57,6 +57,12 @@ object SP {
         /** 最近一次探测判定可用的直播源列表 */
         IPTV_SOURCE_AVAILABLE_LIST,
 
+        /** 直播源探测延迟（毫秒） */
+        IPTV_SOURCE_LATENCY_MAP,
+
+        /** 直播源最近一次探测失败时间戳 */
+        IPTV_SOURCE_LAST_FAIL_AT_MAP,
+
         /** 直播源url */
         IPTV_SOURCE_URL,
 
@@ -202,8 +208,8 @@ object SP {
         set(value) = sp.edit().putBoolean(KEY.IPTV_SOURCE_SIMPLIFY.name, value).apply()
 
     /**
-     * 多直播源融合：把已添加的多个源按频道名合并为多线路，
-     * 不可用的源不会参与融合。
+     * 多直播源融合：把已添加的多个源按频道名合并为多线路。
+     * 探测失败的源会短时跳过，空闲时再静默恢复；可播放线路按延迟排序。
      */
     var iptvSourceMergeEnable: Boolean
         get() = sp.getBoolean(KEY.IPTV_SOURCE_MERGE_ENABLE.name, true)
@@ -218,6 +224,38 @@ object SP {
     var iptvSourceAvailableList: Set<String>
         get() = sp.getStringSet(KEY.IPTV_SOURCE_AVAILABLE_LIST.name, emptySet()) ?: emptySet()
         set(value) = sp.edit().putStringSet(KEY.IPTV_SOURCE_AVAILABLE_LIST.name, value).apply()
+
+    /** 直播源最近一次成功探测的延迟（毫秒），key 为源地址 */
+    var iptvSourceLatencyMap: Map<String, String>
+        get() = readJsonStringMap(KEY.IPTV_SOURCE_LATENCY_MAP.name)
+        set(value) = writeJsonStringMap(KEY.IPTV_SOURCE_LATENCY_MAP.name, value)
+
+    /** 直播源最近一次探测失败时间戳，key 为源地址，value 为 epoch millis 字符串 */
+    var iptvSourceLastFailAtMap: Map<String, String>
+        get() = readJsonStringMap(KEY.IPTV_SOURCE_LAST_FAIL_AT_MAP.name)
+        set(value) = writeJsonStringMap(KEY.IPTV_SOURCE_LAST_FAIL_AT_MAP.name, value)
+
+    fun iptvSourceLatencyMs(url: String): Long =
+        iptvSourceLatencyMap[url]?.toLongOrNull()?.takeIf { it >= 0 } ?: -1L
+
+    fun setIptvSourceLatencyMs(url: String, latencyMs: Long?) {
+        iptvSourceLatencyMap = if (latencyMs == null || latencyMs < 0) {
+            iptvSourceLatencyMap - url
+        } else {
+            iptvSourceLatencyMap + (url to latencyMs.toString())
+        }
+    }
+
+    fun iptvSourceLastFailAt(url: String): Long =
+        iptvSourceLastFailAtMap[url]?.toLongOrNull()?.takeIf { it > 0 } ?: 0L
+
+    fun setIptvSourceLastFailAt(url: String, at: Long?) {
+        iptvSourceLastFailAtMap = if (at == null || at <= 0L) {
+            iptvSourceLastFailAtMap - url
+        } else {
+            iptvSourceLastFailAtMap + (url to at.toString())
+        }
+    }
 
     /**
      * 是否启用应用内加速器。
@@ -374,6 +412,10 @@ object SP {
                 iptvSourceAvailableList.map(::migrate).toSet(),
             )
             .apply()
+        iptvSourceLatencyMap = iptvSourceLatencyMap
+            .mapKeys { (url, _) -> migrate(url) }
+        iptvSourceLastFailAtMap = iptvSourceLastFailAtMap
+            .mapKeys { (url, _) -> migrate(url) }
     }
 
     /** 直播源最近一次失败原因，key 为源地址，value 为 IptvSourceFailKind.name */

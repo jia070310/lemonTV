@@ -187,6 +187,22 @@ object Constants {
     const val IPTV_SOURCE_MERGE_PROBE_INTERVAL = 1000L * 60 * 60 * 6
 
     /**
+     * 多源融合：探测失败的源在热路径上跳过/后置的冷却时间（毫秒）。
+     * 冷却期内播放/融合不再反复测这条源，改由空闲静默重测。
+     */
+    const val IPTV_SOURCE_FAIL_COOLDOWN = 1000L * 60 * 20
+
+    /**
+     * 多源融合：判定用户空闲的无操作时长（毫秒）。
+     */
+    const val IPTV_SOURCE_IDLE_THRESHOLD = 1000L * 90
+
+    /**
+     * 多源融合：空闲时逐个重测不可用源的间隔（毫秒），避免抢占播放带宽。
+     */
+    const val IPTV_SOURCE_IDLE_REPROBE_GAP = 1000L * 45
+
+    /**
      * 节目单 XML 默认地址（GitHub raw，拉取时经应用内加速器）
      */
     const val EPG_XML_URL =

@@ -8,11 +8,12 @@ import top.yogiczy.mytv.data.entities.IptvList
 /**
  * 将多个直播源按频道名融合为多线路。
  * 同名频道的播放地址合并进 [Iptv.urlList]，观看时自动切换线路，无需频繁切源。
+ * [groupLists] 建议已按源延迟升序，这样融合后的线路也会按延迟优先。
  */
 object IptvSourceMerger {
 
     /**
-     * @param groupLists 已确认可用的直播源解析结果，顺序越靠前优先级越高
+     * @param groupLists 已确认可用的直播源解析结果，顺序越靠前优先级越高（通常按延迟升序）
      */
     fun merge(groupLists: List<IptvGroupList>): IptvGroupList {
         if (groupLists.isEmpty()) return IptvGroupList()

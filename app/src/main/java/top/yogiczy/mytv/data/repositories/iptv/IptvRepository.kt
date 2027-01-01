@@ -211,12 +211,16 @@ class IptvRepository : FileCacheRepository("iptv.txt") {
     /**
      * 获取直播源分组列表。
      * 开启多源融合时，会拉取所有可用源并按频道名合并为多线路。
+     *
+     * @param includeCooldownFailures 手动刷新等场景为 true，会重测冷却期内的失败源；
+     * 播放中自动融合默认为 false，失败源短时跳过、排到后面由空闲任务恢复。
      */
     suspend fun getIptvGroupList(
         sourceUrl: String,
         cacheTime: Long,
         simplify: Boolean = false,
         forceRefresh: Boolean = false,
+        includeCooldownFailures: Boolean = false,
     ): IptvGroupList {
         return if (SP.iptvSourceMergeEnable) {
             getMergedIptvGroupList(
@@ -224,6 +228,7 @@ class IptvRepository : FileCacheRepository("iptv.txt") {
                 cacheTime = cacheTime,
                 simplify = simplify,
                 forceRefresh = forceRefresh,
+                includeCooldownFailures = includeCooldownFailures,
             )
         } else {
             getSingleIptvGroupList(
@@ -237,7 +242,7 @@ class IptvRepository : FileCacheRepository("iptv.txt") {
     }
 
     /**
-     * 多直播源融合：先静默探测可用性，再合并同名频道线路。
+     * 多直播源融合：先静默探测可用性，再按延迟合并同名频道线路。
      */
     suspend fun getMergedIptvGroupList(
         preferredUrl: String,
@@ -245,6 +250,7 @@ class IptvRepository : FileCacheRepository("iptv.txt") {
         simplify: Boolean = false,
         forceRefresh: Boolean = false,
         reprobe: Boolean = forceRefresh || IptvSourceProbe.isProbeDue(),
+        includeCooldownFailures: Boolean = false,
     ): IptvGroupList {
         val allSources = SP.getIptvSourceList()
         if (allSources.isEmpty()) {
@@ -252,19 +258,39 @@ class IptvRepository : FileCacheRepository("iptv.txt") {
         }
 
         val availableUrls = if (reprobe) {
-            log.i("开始静默探测 ${allSources.size} 个直播源")
-            IptvSourceProbe.probeAll(allSources, this)
-                .filter { it.available }
-                .map { it.url }
+            log.i(
+                "开始静默探测 ${allSources.size} 个直播源" +
+                    if (includeCooldownFailures) "（含冷却失败源）" else "（跳过冷却失败源）",
+            )
+            var urls = IptvSourceProbe.probeAll(
+                urls = allSources,
+                repository = this,
+                includeCooldownFailures = includeCooldownFailures,
+                replaceAvailable = true,
+            ).filter { it.available }.map { it.url }
+            // 跳过冷却后若一个都没有，回退重测冷却源，避免完全播不了
+            if (urls.isEmpty() && !includeCooldownFailures) {
+                log.w("跳过冷却后无可用源，回退重测全部直播源")
+                urls = IptvSourceProbe.probeAll(
+                    urls = allSources,
+                    repository = this,
+                    includeCooldownFailures = true,
+                    replaceAvailable = true,
+                ).filter { it.available }.map { it.url }
+            }
+            urls
         } else {
             val cached = SP.iptvSourceAvailableList
             if (cached.isNotEmpty()) {
                 cached.filter { it in allSources }
             } else {
                 // 尚无探测结果时做一次探测
-                IptvSourceProbe.probeAll(allSources, this)
-                    .filter { it.available }
-                    .map { it.url }
+                IptvSourceProbe.probeAll(
+                    urls = allSources,
+                    repository = this,
+                    includeCooldownFailures = includeCooldownFailures,
+                    replaceAvailable = true,
+                ).filter { it.available }.map { it.url }
             }
         }
 
@@ -275,14 +301,15 @@ class IptvRepository : FileCacheRepository("iptv.txt") {
             )
         }
 
-        // 当前选中源优先，其余按列表顺序
-        val ordered = buildList {
-            val preferred = preferredUrl.trim()
-            if (preferred.isNotBlank() && preferred in availableUrls) add(preferred)
-            availableUrls.forEach { if (it !in this) add(it) }
-        }
+        // 可播放线路按源延迟升序；未知延迟的源靠后
+        val ordered = IptvSourceProbe.orderUrlsByLatency(availableUrls)
 
-        log.i("多源融合：可用 ${ordered.size}/${allSources.size}，优先=$preferredUrl")
+        log.i(
+            "多源融合：可用 ${ordered.size}/${allSources.size}，按延迟排序" +
+                ordered.take(3).joinToString(prefix = "，前序=") {
+                    "$it(${SP.iptvSourceLatencyMs(it)}ms)"
+                },
+        )
 
         data class ParsedSource(
             val url: String,
@@ -290,11 +317,13 @@ class IptvRepository : FileCacheRepository("iptv.txt") {
             val epgUrls: List<String>,
             val userAgent: String?,
             val appName: String?,
+            val latencyMs: Long,
         )
 
         val parsed = coroutineScope {
             ordered.map { url ->
                 async {
+                    val started = System.currentTimeMillis()
                     try {
                         val result = loadAndParseSource(
                             sourceUrl = url,
@@ -302,16 +331,21 @@ class IptvRepository : FileCacheRepository("iptv.txt") {
                             forceRefresh = forceRefresh,
                             useLegacyCache = false,
                         )
+                        val ms = (System.currentTimeMillis() - started).coerceAtLeast(0L)
+                        val known = SP.iptvSourceLatencyMs(url)
+                        val latency = if (known >= 0) known else ms
+                        IptvSourceProbe.rememberSuccess(url, latency)
                         ParsedSource(
                             url = url,
                             groupList = result.groupList,
                             epgUrls = result.epgUrls,
                             userAgent = result.userAgent,
                             appName = result.appName,
+                            latencyMs = latency,
                         )
                     } catch (ex: Exception) {
                         log.w("融合时跳过不可用源: $url -> ${ex.message}")
-                        SP.setIptvSourceFailReason(url, ex.iptvFailKind().name)
+                        IptvSourceProbe.rememberFailure(url, ex.iptvFailKind())
                         null
                     }
                 }
@@ -325,15 +359,20 @@ class IptvRepository : FileCacheRepository("iptv.txt") {
             )
         }
 
-        SP.iptvSourceAvailableList = parsed.map { it.url }.toSet()
+        // 解析成功后再按实测延迟排一次，保证线路顺序稳定
+        val orderedParsed = parsed.sortedWith(
+            compareBy<ParsedSource> { if (it.latencyMs >= 0) it.latencyMs else Long.MAX_VALUE }
+                .thenBy { it.url != preferredUrl.trim() },
+        )
+        SP.iptvSourceAvailableList = orderedParsed.map { it.url }.toSet()
 
-        // 元数据取优先源
-        val primary = parsed.first()
+        // 元数据取延迟最低的源
+        val primary = orderedParsed.first()
         extractedEpgUrls = primary.epgUrls
         extractedUserAgent = primary.userAgent
         extractedAppName = primary.appName
 
-        var merged = IptvSourceMerger.merge(parsed.map { it.groupList })
+        var merged = IptvSourceMerger.merge(orderedParsed.map { it.groupList })
         if (simplify) {
             merged = applySimplify(merged)
         }
@@ -342,7 +381,7 @@ class IptvRepository : FileCacheRepository("iptv.txt") {
         val multiLine = playable.count { it.urlList.size > 1 }
         log.i(
             "多源融合完成：${merged.size} 个分组，${playable.size} 个频道，" +
-                "其中 $multiLine 个频道含多线路",
+                "其中 $multiLine 个频道含多线路；线路已按源延迟排序",
         )
         if (playable.isEmpty()) {
             throw IptvSourceLoadException(IptvSourceFailKind.Empty, "融合后没有可播放频道")
